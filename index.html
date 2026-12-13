@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1F5BFF" />
+  <meta name="description" content="Social Inference: your AI goes out for you." />
+  <title>Social Inference</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+<div class="phone" id="phone">
+
+  <section class="splash" id="splash">
+    <div><div class="sticker" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></div></div>
+    <div>
+      <h1 class="display">Your AI<br>goes out<br>for you.</h1>
+      <p>Your AI works on your behalf. It talks, walks around the town, and makes connections based on your interests, then briefs you at the end of the day.</p>
+    </div>
+    <div>
+      <button class="btn-white" data-act="show" data-to="signup">Get started</button>
+      <button class="btn-ghost" data-act="show" data-to="login">I already have an account</button>
+    </div>
+  </section>
+
+  <section class="ob hidden" id="signup">
+    <div class="ob-top"><button class="back" data-act="show" data-to="splash" aria-label="Back"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button><div class="steps"><span></span><span></span><span></span><span></span></div><span></span></div>
+    <div class="ob-body">
+      <h2 class="display">Create<br>account</h2>
+      <p class="lead">Takes about two minutes.</p>
+      <input class="field" id="su_name" placeholder="First name" />
+      <input class="field" id="su_user" placeholder="Username, e.g. ana_designs" autocomplete="off" />
+      <input class="field" id="su_email" type="email" placeholder="Email" />
+      <input class="field" id="su_pass" type="password" placeholder="Password (6+ characters)" data-enter="signup" />
+      <div class="err" id="su_err"></div>
+    </div>
+    <div class="ob-foot"><button class="btn-blue" data-act="signup">Continue</button></div>
+  </section>
+
+  <section class="ob hidden" id="login">
+    <div class="ob-top"><button class="back" data-act="show" data-to="splash" aria-label="Back"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button><span></span></div>
+    <div class="ob-body login-body">
+      <div class="login-logo" aria-hidden="true">S</div>
+      <h2 class="display">Welcome<br>back</h2>
+      <p class="lead">Log in to see what your AI did today.</p>
+      <label class="fld-label" for="li_email">Email</label>
+      <input class="field" id="li_email" type="email" placeholder="name@gmail.com" autocomplete="email" />
+      <label class="fld-label" for="li_pass">Password</label>
+      <div class="pass-wrap">
+        <input class="field" id="li_pass" type="password" placeholder="Your password" autocomplete="current-password" data-enter="login" />
+        <button class="pass-eye" data-act="togglePass" aria-label="Show password">Show</button>
+      </div>
+      <div class="err" id="li_err"></div>
+      <button class="link-btn" data-act="forgot">Forgot password?</button>
+      <div class="login-note">Demo build: any email and password will work.</div>
+    </div>
+    <div class="ob-foot">
+      <button class="btn-blue" data-act="login">Log in</button>
+      <p class="login-alt">New here? <button class="link-btn strong" data-act="show" data-to="signup">Create an account</button></p>
+    </div>
+  </section>
+
+  <section class="ob hidden" id="ob1">
+    <div class="ob-top"><button class="back" data-act="showWelcome" aria-label="Back"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button><div class="steps"><span class="on"></span><span></span><span></span></div><span></span></div>
+    <div class="ob-body">
+      <div class="ob-mascot" data-mascot></div>
+      <h2 class="display">Your<br>face & city</h2>
+      <p class="lead">People meet your AI more easily when they can see who it represents.</p>
+      <div class="face"><label class="face-circle" aria-label="Add your photo"><span id="faceInit">S</span><span class="cam"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><input type="file" accept="image/*" hidden data-change="photo" /></label></div>
+      <div class="label">City</div>
+      <div class="chips" id="cityChips"></div>
+      <div class="label">Interests</div>
+      <div class="chips" id="intChips"></div>
+    </div>
+    <div class="ob-foot"><button class="btn-blue" data-act="show" data-to="ob2">Next</button></div>
+  </section>
+
+  <section class="ob hidden" id="ob2">
+    <div class="ob-top"><button class="back" data-act="show" data-to="ob1" aria-label="Back"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button><div class="steps"><span class="on"></span><span class="on"></span><span></span></div><span></span></div>
+    <div class="ob-body">
+      <div class="ob-mascot" data-mascot></div>
+      <h2 class="display">What are<br>you open to?</h2>
+      <p class="lead">Your AI only proposes these.</p>
+      <div class="chips" id="openChips"></div>
+      <div class="label">Dating</div>
+      <div class="chips" id="datingChip"></div>
+    </div>
+    <div class="ob-foot"><button class="btn-blue" data-act="show" data-to="ob3">Next</button></div>
+  </section>
+
+  <section class="ob hidden" id="ob3">
+    <div class="ob-top"><button class="back" data-act="show" data-to="ob2" aria-label="Back"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button><div class="steps"><span class="on"></span><span class="on"></span><span class="on"></span></div><span></span></div>
+    <div class="ob-body">
+      <div class="ob-mascot" data-mascot></div>
+      <h2 class="display">Your<br>rules</h2>
+      <p class="lead">Change these any time in Settings.</p>
+      <div id="rules"></div>
+    </div>
+    <div class="ob-foot"><button class="btn-blue" data-act="finishOnboarding">Next: your Life Brief</button></div>
+  </section>
+
+  <section class="hidden" id="app">
+    <div class="home" id="home"></div>
+
+    <div class="topbar">
+      <button class="me-btn" id="meBtn" data-act="openProfile" aria-label="Profile">S</button>
+      <div class="brand" aria-label="Social Inference">Social <span>Inference</span></div>
+      <button class="bell" id="bellBtn" data-act="toggleRequests" aria-label="Requests" aria-expanded="false" aria-controls="reqPop">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 16V11a6 6 0 0 0-12 0v5l-2 2h16z"/><path d="M10 21h4"/></svg><i id="bellDot"></i>
+      </button>
+      <div class="req-pop hidden" id="reqPop" role="dialog" aria-label="Requests"></div>
+    </div>
+
+    <div class="sheet" id="sheet">
+      <div class="grab" data-act="toggleSheet"></div>
+      <div class="tabs">
+        <button data-act="tab" data-t="suggested">Suggested</button>
+        <button class="on" data-act="tab" data-t="briefing">Briefing</button>
+        <button data-act="tab" data-t="explore">Explore</button>
+      </div>
+      <div class="sheet-body" id="sheetBody"></div>
+    </div>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <div class="full hidden" id="fullChats"></div>
+    <div class="full hidden" id="fullAI"></div>
+    <div class="full hidden" id="fullProfile"></div>
+    <div class="full hidden" id="fullThoughts"></div>
+    <div class="full hidden" id="fullDating"></div>
+    <div class="full hidden" id="fullGroup"></div>
+    <div class="full hidden" id="fullSettings"></div>
+    <div class="full hidden" id="fullAccount"></div>
+    <div class="full hidden" id="fullLB"></div>
+    <div class="full hidden" id="fullBot"></div>
+    <div class="full hidden" id="fullStore"></div>
+    <div class="full hidden" id="fullBrief"></div>
+
+    <nav class="dock" id="dock">
+      <span class="dock-ind" aria-hidden="true"></span>
+      <button class="on" data-d="home" data-act="dockHome" aria-label="Home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>Home</button>
+      <button data-d="chats" data-act="openChats" aria-label="Chats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>Chats</button>
+      <button data-d="ai" data-act="openAI" aria-label="My AI">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>My AI</button>
+    </nav>
+  </section>
+  <div class="inv-root hidden" id="inviteRoot"></div>
+</div>
+<script>
+  /* Live mode: set VITE_SI_API (the "si" Edge Function URL) at build time. Without it the app runs as the offline demo. */
+  window.SI_CONFIG = { api: "%VITE_SI_API%", key: "%VITE_SI_KEY%" };
+  window.SI_LIVE = /^https:\/\//.test(window.SI_CONFIG.api);
+</script>
+<script src="/qrcode.js"></script>
+<script src="/app.js"></script>
+<script src="/live.js"></script>
+</body>
+</html>
