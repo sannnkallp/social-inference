@@ -132,7 +132,7 @@
   }
   window.siRunSI2 = runSI2;
   async function loadDirectory() {
-    try { const r = await api("directory"); (r.people || []).forEach(addPerson); refresh(); } catch (e) { /* Suggested stays as it is */ }
+    try { const r = await api("directory"); (r.people || []).forEach(addPerson); liveGroups(); refresh(); } catch (e) { /* Suggested stays as it is */ }
   }
   /* Re-draw whatever is on screen after new data arrives */
   function refresh() {

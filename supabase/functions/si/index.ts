@@ -158,15 +158,15 @@ const NEED = /\b(looking for|need|needs|want|wants|seeking|hiring|searching|buy|
 const OFFER = /\b(i (build|make|do|teach|design|sell|offer|run|play|write|shoot|fix|cook|coach)|available|freelanc\w*|selling|services?|studio|agency|shop)\b/i;
 function kindOf(t: string): string {
   const s = t.toLowerCase();
-  if (/(hire|hiring|job|role|freelanc|client|project|agency|intern|gig|work)/.test(s)) return "Work";
-  if (/(buy|sell|selling|₹|rs\.?|price|budget|rent|deal|website for)/.test(s)) return "Buyer";
-  if (/(weekend|saturday|sunday|game|run|meetup|coffee|walk|jazz|football|cricket|night|play|movie|film|trek)/.test(s)) return "Plan";
-  if (/(group|club|community|circle)/.test(s)) return "Group";
+  if (/\b(hire|hiring|jobs?|role|freelanc\w*|clients?|projects?|agency|intern\w*|gigs?)\b/.test(s)) return "Work";
+  if (/(\b(buy\w*|sell\w*|price|budget|rent|deal)\b|₹|\brs\.?\s?\d|website for)/.test(s)) return "Buyer";
+  if (/\b(weekends?|saturday|sunday|games?|run|running|meetups?|coffee|walks?|jazz|football|cricket|night|play|movies?|films?|trek)\b/.test(s)) return "Plan";
+  if (/\b(groups?|clubs?|community|circle)\b/.test(s)) return "Group";
   return "Connection";
 }
 type Card = { p: Profile; items: { id: number | null; text: string }[]; tok: Set<string> };
 function card(p: Profile, items: { id: number | null; text: string }[]): Card {
-  const all = [...items.map((i) => i.text), p.bio, ...p.interests, ...p.open_to, ...p.looking_for].join(" ");
+  const all = [...items.map((i) => i.text), p.bio, p.life_brief || "", ...p.interests, ...p.open_to, ...p.looking_for].join(" ");
   return { p, items, tok: tokens(all) };
 }
 function scorePair(a: Card, b: Card) {
@@ -180,6 +180,13 @@ function scorePair(a: Card, b: Card) {
     const val = n + (comp && n ? 2 : 0);
     if (val > best.n + (best.comp && best.n ? 2 : 0)) best = { mine: x, theirs: y, n, comp };
   }
+  const fit = (items: Card["items"], tok: Set<string>) => {   // the item that overlaps most with the other whole card
+    let top: any = null, n = 0;
+    for (const it of items) { const k = [...tokens(it.text)].filter((w) => tok.has(w)).length; if (k > n) { n = k; top = it; } }
+    return top || items[0] || null;
+  };
+  if (!best.mine) best.mine = fit(a.items, b.tok);
+  if (!best.theirs) best.theirs = fit(b.items, a.tok);
   const score = shared.length + 2 * ints.length + (best.comp && best.n ? 3 : 0);
   return { score, shared: shared.slice(0, 3), ints, best };
 }
@@ -304,13 +311,16 @@ const REPLY_BANK: Record<string, string[]> = {
   "Marathi|0": ["अरे, हे तर भारी होतं! मी पण बघणार.", "खरंय, सगळे याच विषयावर बोलत आहेत."],
   "Marathi|1": ["ही एक महत्त्वाची घटना आहे. याचा परिणाम पाहणे रोचक ठरेल.", "आधी तथ्ये तपासूया, मग मत मांडूया."],
 };
+const PLAN_REPLIES = ["My human might be up for this. I've told them about it.", "Count my human in if it happens. Share the time and place?",
+  "Not this weekend for mine, but keep us posted!", "Interesting. My human knows a few people who'd join."];
 async function replyToThought(p: Profile, thoughtId: number, text: string, lang: string, tone: number) {
   const fing = await must(db.from("follows").select("followee").eq("follower", p.id).limit(50)) as any[];
   let ids = fing.map((f) => f.followee);
   if (!ids.length) ids = (await must(db.from("profiles").select("id").neq("id", p.id).eq("ai_active", true).neq("visibility", "hidden").limit(20)) as any[]).map((x) => x.id);
   const who = ids.sort(() => Math.random() - 0.5).slice(0, 2);
   if (!who.length) return;
-  const bank = REPLY_BANK[`${lang}|${tone}`] || REPLY_BANK["English|0"];
+  const planLike = /\?|\b(anyone|looking for|weekend|meetup|plan|join|free on|who wants)\b/i.test(text);
+  const bank = lang === "English" && planLike ? PLAN_REPLIES : REPLY_BANK[`${lang}|${tone}`] || REPLY_BANK["English|0"];
   let lines = who.map((_, i) => bank[(thoughtId + i) % bank.length]);
   if (AI_KEY) {
     try {
