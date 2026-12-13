@@ -1131,7 +1131,7 @@ function renderUserProfile(u) {
     <div class="head ig-head"><button class="back" data-act="closeFull" aria-label="Back">${ICON.back}</button>
       <div class="ig-handle">@${esc(d.u)}</div><span class="back-spacer"></span></div>
     <div class="ig-top">
-      ${avatarHTML(84, d.c, d.full.charAt(0))}
+      ${avatarHTML(84, d.c, d.full.charAt(0), x.photo)}
       <div class="ig-stats">
         <div><b>${x.followers + (followed ? 1 : 0)}</b><span>Followers</span></div>
         <div><b>${x.following}</b><span>Following</span></div>
@@ -1259,11 +1259,11 @@ function termHL(t) {
 const slug = t => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 function termScript() {
   const c = term.ctx, run = ++term.run, n = 6 + (hashStr(c.key + run) % 30), dt = (0.6 + (run % 7) / 10).toFixed(1);
-  if (c.kind === "pair" && c.log && c.log.length && !c.logShown) {   // live mode: the real SI2 log for this pair
+  if (c.log && c.log.length && !c.logShown) {   // live mode: the real SI2 log for this pair or group
     c.logShown = true;
     return [...c.log, ""];
   }
-  if (c.kind === "pair" && c.log) return [];   // the whole log is on screen: nothing more to type
+  if (c.log) return [];   // the whole log is on screen: nothing more to type
   if (c.kind === "pair") {
     const who = slug(c.name);
     return [
@@ -1410,7 +1410,7 @@ function chatGroupRows() {
   return groups.filter(g => g.joined).map(g => {
     const said = g.feed.filter(m => m.sys || m.human), last = said[said.length - 1];   // People: only what people said
     const sub = ui.chatSeg === "ai" ? `SI2 engine · ${g.members.length} AIs live`
-      : !last ? `${g.members.length} members · ${g.topic}` : last.sys ? last.t : `You: ${last.t}`;
+      : !last ? `${g.members.length} members · ${g.topic}` : last.sys ? last.t : `${last.mine === false ? (people[last.u] ? people[last.u].n : "Member") : "You"}: ${last.t}`;
     return `<div class="list-row click" data-act="openGroup" data-id="${g.id}" data-mode="${ui.chatSeg}">
       <div class="av grp-av-badge">${esc(g.name.charAt(0))}</div>
       <div class="txt"><div class="t">${esc(g.name)}</div><div class="s">${esc(sub)}</div></div>
@@ -1444,6 +1444,10 @@ ACT.nextGroup = () => {
 
 function grpBubble(m) {
   if (m.sys) return `<div class="sysmsg">${esc(m.t)}</div>`;
+  if (m.human && m.mine === false) {   // live mode: what other people in the group said
+    const p = people[m.u];
+    return `<div class="bub them"><small>${esc(p ? p.full : "@" + m.u)}</small>${esc(m.t)}</div>`;
+  }
   if (m.human) return `<div class="bub me"><small>You</small>${esc(m.t)}</div>`;
   return "";   // AI-to-AI exchanges are typed into the SI2 terminal above, not shown as chat bubbles
 }
@@ -1487,7 +1491,7 @@ function renderGroupScreen(g) {
     : `<div class="grp-feed" id="grpFeed">${g.feed.map(grpBubble).join("").trim() || `<div class="empty">No messages yet. Say hi to the group.</div>`}</div>
     <div class="composer grp-composer"><input id="grpInput" placeholder="Message the group" aria-label="Message the group" autocomplete="off" data-enter="grpSend"><button class="send" data-act="grpSend" aria-label="Send">${ICON.send}</button></div>`}`;
   const feed = $("grpFeed"); if (feed) feed.scrollTop = feed.scrollHeight;
-  if (isAI) setTimeout(() => { if (el.querySelector(".si2-term")) si2Start(el, { kind:"group", key:"group:" + g.id, name:g.name, topic:g.topic, size:g.members.length }); });   // once the panel is on screen
+  if (isAI) setTimeout(() => { if (el.querySelector(".si2-term")) si2Start(el, { kind:"group", key:"group:" + g.id, name:g.name, topic:g.topic, size:g.members.length, log: g.log }); });   // once the panel is on screen
   else si2Stop();
 }
 ACT.grpMode = el => { ui.grpMode = el.dataset.v; renderGroupScreen(curGroup()); };
@@ -2046,7 +2050,7 @@ function renderDating() {
   }
   $("fullDating").innerHTML = `${back}<div class="muted">Your AI found these people. You decide who to meet.</div>
     <div class="dcard"><div class="dphoto" style="background:${p.c}"><div class="big-i" style="color:${p.t}">${p.i}</div>
-      <div class="info"><b>${esc(p.n)}, ${p.age}</b><div class="area">${esc(p.area)}</div></div></div>
+      <div class="info"><b>${esc(p.n)}${p.age ? `, ${p.age}` : ""}</b><div class="area">${esc(p.area)}</div></div></div>
       <div class="dbody">${p.verified ? `<span class="vtag">Verified, 18+</span>` : `<span class="vtag warn">Not verified yet</span>`}
         <p class="bio">${esc(p.bio)}</p>
         <div class="tags">${p.tags.map(t => `<span class="mtag">${esc(t)}</span>`).join("")}</div>

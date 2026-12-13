@@ -27,12 +27,15 @@ The app runs in two modes:
 
 How live mode works:
 - `public/live.js` loads after `app.js`, swaps the demo data for server data and saves every change.
-- `supabase/functions/si/index.ts` is the whole API: one Edge Function, `POST { action, ... }`.
+- The API is two Edge Functions, both `POST { action, ... }`: `supabase/functions/si` (profile, info list,
+  thoughts, follows, chats, requests, SI2 and briefs) and `supabase/functions/si-app` (groups, market, jobs,
+  dating, photos, invites, Money Maker, promotions, reports).
 - No login page yet: each phone/browser gets a random device key (localStorage); the server stores only
   its SHA-256. Clearing the browser's site data loses that account until a login page links accounts.
 - Every table has Row Level Security on with no policies, so the browser can't read tables directly;
   only the Edge Function (service role) can.
-- `database/migrations/` has the schema (001, 002, 004) and 8 sample profiles (003, `is_sample = true`).
+- `database/migrations/` has the schema (001, 002, 004, 005, 006) and 8 sample profiles (003, `is_sample = true`).
+  005 also adds 3 city groups (everyone joins them), sample listings and jobs, and the public `photos` storage bucket.
   Remove the samples later with `delete from public.profiles where is_sample;`.
 
 Turning on real AI talks (SI2 uses free matching rules until then):
@@ -40,7 +43,14 @@ Turning on real AI talks (SI2 uses free matching rules until then):
 2. Supabase dashboard → project social-inference → Edge Functions → Secrets → add `ANTHROPIC_API_KEY`.
 3. That's it. The next SI2 run uses Claude (model `claude-haiku-5-5`, change with the `SI2_MODEL` secret).
 
-Still demo data in live mode: groups, listings, jobs, dating, Money Maker and promotions.
+Everything is live now. Notes:
+- Dating needs a "18 or older" confirmation to turn on, and meeting needs both people `verified = true`
+  (set it in the Supabase table editor after you check someone's ID).
+- Promotions: add rows to `promotions` (name, line, colour, link, start and end dates). Businesses who tap
+  "Advertise" land in `ad_leads`. Reports land in `reports`.
+- Invite links are `/?ref=username`; Money Maker unlocks at 10 people who joined with your link.
+- Removing all sample content later: `delete from public.profiles where is_sample;`, then remove the sample jobs
+  (company ends with "(sample)").
 
 ## How the app is built
 

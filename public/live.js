@@ -211,10 +211,16 @@
     if (btn) btn.disabled = true;
     try {
       const b = await api("setup", { name: user.name, username: user.username, city: user.city, interests: user.interests, open: user.open, rules: user.rules });
+      const photo = user.photo;
       applyBundle(b);
       origFinish(el);
       loadDirectory();
+      await claimInvite();
       runSI2(false);
+      await loadExtras();
+      if (photo && /^data:image\//.test(photo)) shrinkUrl(photo, 512).then(data => api2("photo.avatar", { dataUrl: data }))
+        .then(r => { user.photo = r.url; $("meBtn").innerHTML = `<img src="${esc(r.url)}" alt="">`; renderHome(); }).catch(() => {});
+      if (user.dating) api2("dating.set", { on: true, confirm18: true }).catch(() => {});
     } catch (e) {
       fail(e);
       if (/username/i.test(e.message)) show("setup");
@@ -377,6 +383,271 @@
     groups.forEach((g, i) => { g.members = ["me", ...pick.slice(i % 2, i % 2 + 3)]; g.admin = g.members[1] || "me"; });
   }
 
+  /* ---------- The rest of the app: groups, market, jobs, dating, photos, invites, promotions (the "si-app" function) ---------- */
+  const API2 = API.replace(/\/si\/?$/, "/si-app");
+  async function api2(action, data) {
+    let r;
+    try {
+      r = await fetch(API2, { method: "POST", headers: { "content-type": "application/json", "x-device-key": deviceKey(),
+        apikey: window.SI_CONFIG.key || "" }, body: JSON.stringify(Object.assign({ action }, data || {})) });
+    } catch (e) { throw new Error("Can't reach Social Inference. Check your internet."); }
+    let j = {};
+    try { j = await r.json(); } catch (e) { /* not JSON */ }
+    if (!r.ok) throw new Error(j.error || "Something went wrong. Try again.");
+    return j;
+  }
+  window.siApi2 = api2;
+  const replaceAll = (arr, items) => { arr.length = 0; items.forEach(x => arr.push(x)); };
+  const feedItem = m => m.kind === "sys" ? { sys: true, t: m.t, id: m.id }
+    : { human: true, t: m.t, mine: !!m.mine, u: m.u, a: m.mine ? "me" : m.u, id: m.id };
+  const aiLine = (g, m) => [`$ si2 exchange ${slug(m.u === "me" ? "me" : m.u)}.ai ${slug((m.meta && m.meta.to) || "group")}.ai --group ${slug(g.name)}`,
+    `  > "${String(m.t).slice(0, 90)}"`, `  clean(reply) ... ${m.meta && m.meta.keep ? "keep" : "drop"}`, ``];
+  function applyGroups(list) {
+    const open = ui.grpId;
+    replaceAll(groups, (list || []).map(g => {
+      const old = groups.find(x => x.id === g.id);
+      return { id: g.id, name: g.name, topic: g.topic, members: g.members.filter(k => k === "me" || people[k]),
+        admin: g.admin, joined: true, isCity: g.isCity, lastId: old ? old.lastId : 0, log: old ? old.log : null,
+        feed: old && old.feed.length ? old.feed : g.last ? [g.last.kind === "sys" ? { sys: true, t: g.last.t } : { human: true, t: g.last.t, mine: g.last.mine, u: "" }] : [] };
+    }));
+    if (open && !groups.find(g => g.id === open)) ui.grpId = null;
+  }
+  async function loadExtras() {
+    try {
+      const x = await api2("extras");
+      (x.people || []).forEach(addPerson);
+      applyGroups(x.groups);
+      replaceAll(listings, (x.listings || []).map(l => ({ id: l.id, kind: l.kind, title: l.title, price: l.price, area: l.area, u: l.u })));
+      replaceAll(jobs, (x.jobs || []).map(j => ({ id: j.id, co: j.co, role: j.role, tags: j.tags || [], pay: j.pay, mine: j.mine })));
+      Object.keys(applied).forEach(k => delete applied[k]);
+      (x.jobs || []).forEach(j => { if (j.applied) applied[j.id] = j.applied; });
+      replaceAll(PROMOS, (x.promos || []).map(p => ({ id: p.id, tag: p.tag, name: p.name, line: p.line, vis: p.vis, c: p.c, cta: p.cta, url: p.url, ads: p.ads })));
+      replaceAll(moneyDeals, (x.deals || []).map(d => ({ id: d.id, item: d.item, price: d.price, seller: d.seller, buyer: d.buyer, group: d.where || "your city", status: "matched" })));
+      user.invites = x.invites || 0;
+      user.bots.money = !!x.money;
+      const m = x.me || {};
+      user.photo = m.photo || null;
+      user.relationship = m.relationship || "";
+      user.dating = !!m.dating;
+      user.verified = !!m.verified;
+      user.aiPerms = Object.assign({ groups: false, move: false }, m.aiPerms || {});
+      user.photos = (x.photos || []).map(p => ({ id: p.id, src: p.src, share: p.share }));
+      $("meBtn").innerHTML = user.photo ? `<img src="${esc(user.photo)}" alt="">` : initial(user.name);
+      refresh();
+      if (!$("fullChats").classList.contains("hidden") && !ui.chatOpenId) renderChats();
+      if (!$("fullStore").classList.contains("hidden")) renderStore();
+    } catch (e) { /* the rest of the app still works */ }
+  }
+  window.siLoadExtras = loadExtras;
+
+  /* Groups: open, send, poll, create, add, remove, leave, delete */
+  const origOpenGroup = ACT.openGroup;
+  ACT.openGroup = async el => {
+    origOpenGroup(el);
+    const g = groups.find(x => x.id === el.dataset.id); if (!g) return;
+    try {
+      const r = await api2("group.open", { id: g.id });
+      g.feed = r.messages.filter(m => m.kind !== "ai").map(feedItem);
+      g.log = [].concat(...r.messages.filter(m => m.kind === "ai").slice(-6).map(m => aiLine(g, m)));
+      g.lastId = r.messages.reduce((n, m) => Math.max(n, m.id), 0);
+      if (ui.grpId === g.id && !$("fullGroup").classList.contains("hidden") && ui.grpView === "chat") renderGroupScreen(g);
+    } catch (e) { fail(e); }
+  };
+  groupTick = async function (id) {   // replaces the demo's made-up lines: real messages from the server
+    const g = groups.find(x => x.id === id);
+    if (!g || grpOpenId !== id || document.hidden) return;
+    try {
+      const r = await api2("group.poll", { id, after: g.lastId || 0, scan: ui.grpMode === "ai" });
+      if (!r.messages.length || grpOpenId !== id) return;
+      g.lastId = r.messages.reduce((n, m) => Math.max(n, m.id), g.lastId || 0);
+      const said = r.messages.filter(m => m.kind !== "ai" && !g.feed.some(f => f.id === m.id));
+      const ai = r.messages.filter(m => m.kind === "ai");
+      if (ai.length) { g.log = (g.log || []).concat(...ai.map(m => aiLine(g, m))); si2Feed([].concat(...ai.map(m => aiLine(g, m)))); }
+      if (said.length) {
+        g.feed.push(...said.map(feedItem));
+        const feed = $("grpFeed");
+        if (feed) { const empty = feed.querySelector(".empty"); if (empty) empty.remove();
+          said.forEach(m => feed.insertAdjacentHTML("beforeend", grpBubble(feedItem(m)))); feed.scrollTop = feed.scrollHeight; }
+      }
+    } catch (e) { /* try again next tick */ }
+  };
+  ACT.grpSend = async () => {
+    const g = curGroup(), input = $("grpInput"); if (!g || !input) return;
+    const t = input.value.trim(); if (!t) return;
+    input.value = "";
+    try { await api2("group.send", { id: g.id, text: t }); groupTick(g.id); input.focus(); }
+    catch (e) { input.value = t; fail(e); }
+  };
+  ACT.nextGroup = async () => {
+    if (!ui.gName) { toast("Give your group a name."); return; }
+    try {
+      const r = await api2("group.create", { name: ui.gName });
+      ui.gName = "";
+      applyGroups(r.groups);
+      ACT.openGroup({ dataset: { id: r.id } });
+      toast("Group created. Add people from the group's info.");
+    } catch (e) { fail(e); }
+  };
+  const groupCall = (action, after) => async el => {
+    const g = curGroup(); if (!g) return;
+    try {
+      const r = await api2(action, { id: g.id, username: el && el.dataset ? (el.dataset.u || el.dataset.k) : undefined });
+      applyGroups(r.groups);
+      after(g);
+    } catch (e) { fail(e); }
+  };
+  ACT.grpAdd = groupCall("group.add", g => { toast("Added, with their AI."); ui.grpView = "info"; const n = curGroup(); if (n) renderGroupScreen(n); });
+  ACT.grpRemove = groupCall("group.remove", () => { toast("Removed. Their AI left too."); const n = curGroup(); if (n) renderGroupScreen(n); });
+  ACT.grpLeave = groupCall("group.leave", g => { toast(`You left ${g.name}.`); exitGroupScreen(); });
+  ACT.grpDelete = groupCall("group.delete", g => { toast(`${g.name} deleted.`); exitGroupScreen(); });
+
+  /* Market listings */
+  ACT.postListing = async () => {
+    const title = ($("lsTitle").value || "").trim(), price = ($("lsPrice").value || "").trim(), area = ($("lsArea").value || "").trim();
+    if (!title || !price) { toast("Add a title and a price."); return; }
+    try {
+      await api2("listing.add", { kind: ui.lsKind, title, price, area });
+      ui.postOpen = false; toast("Listing posted nearby.");
+      await loadExtras(); sheetTab("explore");
+    } catch (e) { fail(e); }
+  };
+
+  /* Jobs */
+  ACT.applyJob = async el => {
+    const id = el.dataset.id, j = jobs.find(x => x.id === id); if (!j || applied[id]) return;
+    try { const r = await api2("job.apply", { id }); applied[id] = r.note; toast(`Your AI applied to ${j.co}.`); sheetTab("explore"); }
+    catch (e) { fail(e); }
+  };
+  const origPostJob = ACT.postJob;
+  ACT.postJob = async () => {
+    const role = (window.prompt("Which role are you hiring for? e.g. Barista, Web developer") || "").trim();
+    if (!role) return;
+    const pay = (window.prompt("Pay, e.g. ₹25k / month (optional)") || "").trim();
+    try {
+      await api2("job.post", { role, pay, tags: [user.account.company.category].filter(Boolean) });
+      origPostJob();
+      save({ account: user.account });
+      loadExtras();
+    } catch (e) { fail(e); }
+  };
+
+  /* Promotions and advertising */
+  ACT.promoGo = el => {
+    const x = PROMOS[+el.dataset.i]; if (!x) return;
+    if (x.ads) { api2("ad.lead", { source: "home" }).then(() => toast("Thanks! We'll contact you about advertising."), fail); return; }
+    api2("promo.click", { id: x.id }).catch(() => {});
+    const url = safeUrl(x.url);
+    if (url) window.open(url, "_blank", "noopener"); else toast(`Offer from ${x.name} saved.`);
+  };
+  ACT.promoteBiz = () => api2("ad.lead", { source: "business", business: user.account.company.name })
+    .then(() => toast("Request sent. We'll contact you about the Home promotions slot."), fail);
+
+  /* Invites: your link carries your username; whoever joins with it counts towards Money Maker */
+  inviteLink = function () { return location.origin + "/?ref=" + encodeURIComponent(user.username || ""); };
+  countInvite = function () { /* only real sign-ups through your link count now */ };
+  try {
+    const ref = new URLSearchParams(location.search).get("ref");
+    if (ref && USERNAME_RE.test(ref.toLowerCase())) localStorage.setItem("si_ref", ref.toLowerCase());
+  } catch (e) { /* no storage */ }
+  async function claimInvite() {
+    let ref = ""; try { ref = localStorage.getItem("si_ref") || ""; } catch (e) { /* none */ }
+    if (!ref || ref === user.username) return;
+    try { const r = await api2("invite.claim", { ref }); try { localStorage.removeItem("si_ref"); } catch (e) { /* fine */ }
+      if (r.ok && r.person) { addPerson(r.person); toast(`You and @${r.person.username} now follow each other.`); runSI2(true); } }
+    catch (e) { /* not important enough to bother the person */ }
+  }
+  ACT.moneyIntro = async el => {
+    const d = moneyDeals.find(x => x.id === el.dataset.id); if (!d) return;
+    try {
+      await api2("money.intro", { id: d.id });
+      d.status = "talking"; renderAI();
+      toast(`Introduced. ${d.seller} and ${d.buyer} each got a request from you.`);
+    } catch (e) { fail(e); }
+  };
+
+  /* Photos: shrunk on the phone first, then stored in Supabase Storage */
+  function shrink(file, max) {
+    return new Promise((resolve, reject) => {
+      if (!file || !/^image\//.test(file.type)) return reject(new Error("Choose an image file."));
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL("image/jpeg", 0.85));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That image couldn't be read.")); };
+      img.src = url;
+    });
+  }
+  function shrinkUrl(src, max) {   // the photo picked during onboarding, before the account existed
+    return fetch(src).then(r => r.blob()).then(b => shrink(new File([b], "photo", { type: b.type || "image/jpeg" }), max));
+  }
+  CHG.avatar = async el => {
+    try { const data = await shrink(el.files && el.files[0], 512); toast("Uploading…");
+      const r = await api2("photo.avatar", { dataUrl: data }); setAvatar(r.url); toast("Profile photo updated."); }
+    catch (e) { fail(e); }
+  };
+  ACT.removeAvatar = async () => {
+    try { await api2("photo.avatar", { dataUrl: "" }); setAvatar(null); toast("Profile photo removed."); } catch (e) { fail(e); }
+  };
+  CHG.addPhoto = async el => {
+    try { const data = await shrink(el.files && el.files[0], 1280); toast("Uploading…");
+      const r = await api2("photo.add", { dataUrl: data }); user.photos.unshift(r.photo); ACT.openEdit(); }
+    catch (e) { fail(e); }
+  };
+  const origTogglePhoto = ACT.togglePhoto;
+  ACT.togglePhoto = el => {
+    origTogglePhoto(el);
+    const it = user.photos.find(p => p.id === Number(el.dataset.id));
+    if (it) api2("photo.share", { id: it.id, share: it.share }).catch(fail);
+  };
+
+  /* Settings: relationship status, what your AI may do, dating (18+) */
+  const origRel = CHG.rel;
+  CHG.rel = el => { origRel(el); api2("settings", { relationship: user.relationship }).catch(fail); };
+  const origPerm = ACT.togglePerm;
+  ACT.togglePerm = el => { origPerm(el); api2("settings", { aiPerms: user.aiPerms }).catch(fail); };
+  const ask18 = () => window.confirm("Dating is for adults only. Are you 18 or older?");
+  ACT.toggleDating = async () => {
+    const on = !user.dating;
+    if (on && !ask18()) return;
+    try { await api2("dating.set", { on, confirm18: on }); user.dating = on; renderSettings(); toast(on ? "Dating is on." : "Dating is off."); }
+    catch (e) { fail(e); }
+  };
+  ACT.datingOnb = () => { if (!user.dating && !ask18()) return; user.dating = !user.dating; renderOb2(); };
+
+  /* Dating: real people who turned it on. Meeting needs both people verified by the team. */
+  async function loadDating() {
+    try {
+      const r = await api2("dating.next");
+      replaceAll(dating, (r.people || []).map(p => ({ u: p.username, n: firstOf(p.full), age: "", area: p.area || p.city, bio: p.bio || "",
+        verified: !!p.verified, c: "#E1EEFF", t: p.c, i: firstOf(p.full).charAt(0), ai: p.ai, tags: p.interests || [], spot: "Cafe corner", when: "Saturday, 5 pm" })));
+      ui.dIdx = 0;
+    } catch (e) { fail(e); }
+  }
+  const origOpenDating = ACT.openDating;
+  ACT.openDating = async () => { origOpenDating(); if (user.dating) { await loadDating(); renderDating(); } };
+  ACT.restartDating = async () => { await loadDating(); renderDating(); };
+  const datingAct = (action, after) => async () => {
+    const p = dating[ui.dIdx]; if (!p) return;
+    try { const r = await api2("dating.act", { username: p.u, act: action }); after(p, r); } catch (e) { fail(e); }
+  };
+  ACT.dPass = datingAct("pass", p => { toast(`Passed on ${p.n}.`); ui.dIdx++; renderDating(); });
+  ACT.dReport = datingAct("report", () => { toast("Report sent. Our team will review this profile."); ui.dIdx++; renderDating(); });
+  ACT.dLike = datingAct("like", (p, r) => {
+    if (r.needsVerify) toast(user.verified ? `${p.n} still needs to verify before you can meet.` : "Saved. You both need to be verified before meeting.");
+    else if (r.match) { ui.dProposal = p; renderDating(); return; }
+    else toast(`Liked. If ${p.n} likes you too, your AIs will suggest a plan.`);
+    ui.dIdx++; renderDating();
+  });
+  ACT.sendPlan = async () => {
+    const p = ui.dProposal; if (!p) return;
+    try { await api2("dating.plan", { username: p.u, spot: p.spot, when: p.when }); toast(`Meetup request sent to ${p.n}.`); ui.dProposal = null; ui.dIdx++; renderDating(); }
+    catch (e) { fail(e); }
+  };
+
   /* ---------- Boot ---------- */
   function errorScreen(msg) {
     hideIntro();
@@ -406,6 +677,7 @@
       live.ready = true;
       openApp();   // the intro stays on top until the person taps through it
       runSI2(true);
+      loadExtras();
     } catch (e) { errorScreen(e.message); }
   };
 })();
