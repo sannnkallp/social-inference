@@ -30,8 +30,12 @@ How live mode works:
 - The API is two Edge Functions, both `POST { action, ... }`: `supabase/functions/si` (profile, info list,
   thoughts, follows, chats, requests, SI2 and briefs) and `supabase/functions/si-app` (groups, market, jobs,
   dating, photos, invites, Money Maker, promotions, reports).
-- No login page yet: each phone/browser gets a random device key (localStorage); the server stores only
-  its SHA-256. Clearing the browser's site data loses that account until a login page links accounts.
+- Logins: email + password, phone number optional. Passwords are hashed with PBKDF2-SHA256 (120,000 rounds,
+  random salt); the plain password is never stored. Each phone/browser holds a random device key (localStorage);
+  the server stores only its SHA-256 in `devices`, linked to the account. Logging in on a new phone adds a device;
+  logging out removes it; changing the password logs out every other phone. Failed logins are limited
+  (8 per email, 20 per phone, per 15 minutes). Accounts made before logins existed are asked once to add an
+  email and password. Password reset by email is not built yet (needs an email provider).
 - Every table has Row Level Security on with no policies, so the browser can't read tables directly;
   only the Edge Function (service role) can.
 - `database/migrations/` has the schema (001, 002, 004, 005, 006) and 8 sample profiles (003, `is_sample = true`).
@@ -57,7 +61,7 @@ Everything is live now. Notes:
 - Buttons use `data-act="name"`, inputs use `data-change="name"`, and `data-enter="name"` runs an action on Enter. Delegated listeners in `app.js` route them to `ACT.name` and `CHG.name`, so there are no inline handlers. The username search uses `data-input="search"`.
 - Screens are rendered from template strings into the panels in `index.html`.
 - `app.js` reads top to bottom: icons, demo data, state, helpers, the mascot, events, screens, the launch intro, sign-up, onboarding, Life Brief, Home, the bottom sheet, profiles, chats, groups, My AI, settings, thoughts, dating, invite, and boot.
-- The demo opens straight into the app after the launch intro. The sign-up and log-in screens are still in the code, unused, for when a login page is wanted.
+- The demo build opens straight into the app after the launch intro. The live build uses the sign-up and log-in screens.
 
 ## Run locally
 
