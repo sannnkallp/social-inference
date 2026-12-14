@@ -36,8 +36,10 @@ const pub = (p: P) => ({ username: p.username, full: p.full_name, c: p.color, ci
   sample: p.is_sample, joined: p.created_at, account: p.account, photo: p.photo_url, verified: p.verified });
 async function me(key: string): Promise<P> {
   if (!/^[a-f0-9]{64}$/.test(key)) throw new Fail("Missing device key.", 401);
-  const rows = await must(db.from("profiles").select("*").eq("device_hash", await sha256(key)).limit(1)) as P[];
-  if (!rows[0]) throw new Fail("Set up your profile first.", 401);
+  const dev = await must(db.from("devices").select("user_id").eq("device_hash", await sha256(key)).limit(1)) as P[];
+  if (!dev[0]) throw new Fail("Log in first.", 401);
+  const rows = await must(db.from("profiles").select("*").eq("id", dev[0].user_id).limit(1)) as P[];
+  if (!rows[0]) throw new Fail("Log in first.", 401);
   return rows[0];
 }
 async function byUsername(u: unknown): Promise<P> {

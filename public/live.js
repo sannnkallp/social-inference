@@ -76,7 +76,7 @@
     Object.assign(user, { name: m.full, username: m.username, city: m.city || "Mumbai", cityPicked: true,
       interests: m.interests || [], open: m.open || [], bio: m.bio || "", website: m.website || "",
       visibility: m.visibility || "private", botActive: m.aiActive !== false, joined: joinedLabel(m.joined),
-      lifeBrief: m.lifeBrief || user.lifeBrief || "" });
+      lifeBrief: m.lifeBrief || user.lifeBrief || "", email: m.email || "", phone: m.phone || "", secured: !!m.secured });
     if (m.rules && typeof m.rules === "object") Object.assign(user.rules, m.rules);
     if (m.account && m.account.type) user.account = Object.assign(blankAccount(), m.account);
     user.info = (b.info || []).map(i => ({ id: i.id, text: i.text, share: i.share, reach: i.reach, added: new Date(i.added) }));
@@ -151,66 +151,86 @@
     updateBell();
   }
 
-  /* ---------- Setup: name and username (no password; the beta ties your AI to this phone) ---------- */
-  function setupSection() {
-    if ($("setup")) return;
-    const s = document.createElement("section");
-    s.className = "ob hidden"; s.id = "setup";
-    s.innerHTML = `<div class="ob-top"><span></span><div class="steps"><span class="on"></span><span></span><span></span><span></span></div><span></span></div>
-      <div class="ob-body">
-        <div class="ob-mascot" data-mascot></div>
-        <h2 class="display">Set up<br>your AI</h2>
-        <p class="lead">No password for the beta. Your AI is tied to this phone and browser.</p>
-        <input class="field" id="st_name" placeholder="First name" maxlength="40" autocomplete="given-name" data-enter="setupNext" />
-        <input class="field" id="st_user" placeholder="Username, e.g. ana_designs" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" data-enter="setupNext" />
-        <div class="muted" id="st_hint"></div>
-        <div class="err" id="st_err"></div>
-      </div>
-      <div class="ob-foot"><button class="btn-blue" data-act="setupNext">Continue</button></div>`;
-    $("ob1").parentNode.insertBefore(s, $("ob1"));
-    AUTH_SCREENS.push("setup");
-    let t = 0;
-    $("st_user").addEventListener("input", e => {
-      const u = normUser(e.target.value); clearTimeout(t);
-      const hint = $("st_hint");
-      if (!u) { hint.textContent = ""; return; }
-      if (!USERNAME_RE.test(u)) { hint.textContent = "3 to 20 letters, numbers, dots or underscores."; return; }
-      hint.textContent = "Checking…";
-      t = setTimeout(async () => {
-        try { const r = await api("available", { username: u }); if (normUser($("st_user").value) === u) hint.textContent = r.ok ? `@${u} is free.` : `@${u} is taken.`; }
-        catch (e2) { hint.textContent = ""; }
-      }, 350);
-    });
-    fillMascots();
+  /* ---------- Accounts: sign up and log in with email and password (phone optional) ---------- */
+  const EMAIL_OK = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
+  const PHONE_OK = t => !t || /^\+?[0-9]{8,15}$/.test(t);
+  const cleanPhone = v => String(v || "").replace(/[\s()-]/g, "");
+  let pending = null;   // sign-up details kept only until the profile is created, never in localStorage
+  function liveAuthScreens() {
+    const note = document.querySelector("#login .login-note"); if (note) note.remove();
+    const pass = $("su_pass");
+    if (pass && !$("su_phone")) {
+      const ph = document.createElement("input");
+      ph.className = "field"; ph.id = "su_phone"; ph.type = "tel"; ph.placeholder = "Phone number (optional)"; ph.autocomplete = "tel";
+      pass.parentNode.insertBefore(ph, pass);
+      pass.placeholder = "Password (8+ characters)"; pass.autocomplete = "new-password";
+      $("su_email").autocomplete = "email"; $("su_name").autocomplete = "given-name";
+      $("su_user").setAttribute("autocapitalize", "off");
+    }
+    const skip = document.querySelector("#introRoot .intro-skip");
+    if (skip) skip.textContent = live.hasProfile ? "Skip to the app" : "I already have an account";
   }
-  function showSetup() {
+  function showAuth(which) {
     hideIntro();
-    setupSection();
-    show("setup");
-    const n = $("st_name"); if (n && !n.value) n.focus();
+    liveAuthScreens();
+    show(which);
+    const f = which === "login" ? $("li_email") : $("su_name");
+    if (f && !f.value) f.focus();
   }
-  ACT.setupNext = async () => {
-    const name = ($("st_name").value || "").trim(), uname = normUser($("st_user").value), err = m => { $("st_err").textContent = m; };
+  ACT.signup = async () => {
+    const name = $("su_name").value.trim(), uname = normUser($("su_user").value), email = $("su_email").value.trim().toLowerCase();
+    const phone = cleanPhone($("su_phone") && $("su_phone").value), password = $("su_pass").value;
+    const err = m => { $("su_err").textContent = m; };
     if (!name) return err("Enter your first name.");
     if (!USERNAME_RE.test(uname)) return err("Username: 3 to 20 letters, numbers, dots or underscores.");
+    if (!EMAIL_OK(email)) return err("Enter a valid email, like name@gmail.com.");
+    if (!PHONE_OK(phone)) return err("Enter a valid phone number, like +91 98765 43210, or leave it empty.");
+    if (password.length < 8) return err("Password needs at least 8 characters.");
+    err("Checking…");
+    try {
+      const [u, e] = await Promise.all([api("available", { username: uname }), api("available", { email })]);
+      if (!u.ok) return err("That username is taken. Try another.");
+      if (!e.ok) return err("That email already has an account. Log in instead.");
+    } catch (x) { return err(x.message); }
     err("");
-    try { const r = await api("available", { username: uname }); if (!r.ok) return err("That username is taken. Try another."); }
-    catch (e) { return err(e.message); }
-    Object.assign(user, { name, username: uname });
-    if (!user.interests.length) user.interests = [];
+    pending = { email, phone, password };
+    Object.assign(user, { name, username: uname, email });
     show("ob1");
   };
-  /* The onboarding back button goes to setup, not the demo welcome */
+  ACT.login = async () => {
+    const email = $("li_email").value.trim().toLowerCase(), password = $("li_pass").value;
+    const err = m => { $("li_err").textContent = m; };
+    if (!EMAIL_OK(email)) return err("Enter a valid email, like name@gmail.com.");
+    if (!password) return err("Enter your password.");
+    const btn = document.querySelector("#login [data-act='login']"); if (btn) btn.disabled = true;
+    err("");
+    try {
+      const b = await api("auth.login", { email, password });
+      $("li_pass").value = "";
+      applyBundle(b);
+      openApp();
+      loadDirectory();
+      runSI2(true);
+      loadExtras();
+      toast(`Welcome back, ${firstOf(user.name)}.`);
+    } catch (e) { err(e.message); }
+    finally { if (btn) btn.disabled = false; }
+  };
+  ACT.forgot = () => toast("Password reset by email is coming soon. For now, ask the Social Inference team to reset it.");
+  /* The onboarding back button goes back to sign-up */
   const origShowWelcome = ACT.showWelcome;
-  ACT.showWelcome = () => live.hasProfile ? origShowWelcome() : show("setup");
-  /* The last onboarding step creates the profile on the server */
+  ACT.showWelcome = () => live.hasProfile ? origShowWelcome() : show("signup");
+  /* The last onboarding step creates the account on the server */
   const origFinish = ACT.finishOnboarding;
   ACT.finishOnboarding = async el => {
     if (live.hasProfile) return origFinish(el);
+    if (!pending) return show("signup");
     const btn = document.querySelector("#ob3 [data-act='finishOnboarding']");
     if (btn) btn.disabled = true;
     try {
-      const b = await api("setup", { name: user.name, username: user.username, city: user.city, interests: user.interests, open: user.open, rules: user.rules });
+      const b = await api("setup", { name: user.name, username: user.username, email: pending.email, phone: pending.phone,
+        password: pending.password, city: user.city, interests: user.interests, open: user.open, rules: user.rules });
+      pending = null;
       const photo = user.photo;
       applyBundle(b);
       origFinish(el);
@@ -223,11 +243,65 @@
       if (user.dating) api2("dating.set", { on: true, confirm18: true }).catch(() => {});
     } catch (e) {
       fail(e);
-      if (/username/i.test(e.message)) show("setup");
+      if (/username|email|phone|password/i.test(e.message)) { show("signup"); $("su_err").textContent = e.message; }
     } finally { if (btn) btn.disabled = false; }
   };
-  ACT.introStart = () => { if (live.hasProfile) { hideIntro(); openApp(); } else showSetup(); };
-  ACT.introSkip = () => { if (live.hasProfile) { hideIntro(); openApp(); } else showSetup(); };
+  ACT.introStart = () => { if (live.hasProfile) { hideIntro(); openApp(); } else showAuth("signup"); };
+  ACT.introSkip = () => { if (live.hasProfile) { hideIntro(); openApp(); } else showAuth("login"); };
+
+  /* ---------- Securing an account made before logins existed, and Login & security in Settings ---------- */
+  function securePanel(mode) {   // mode: "secure" (first time, required) or "edit"
+    let s = $("secureRoot");
+    if (!s) { s = document.createElement("section"); s.id = "secureRoot"; s.className = "ob"; $("phone").appendChild(s); }
+    const edit = mode === "edit";
+    s.innerHTML = `<div class="ob-top">${edit ? `<button class="back" data-act="secureClose" aria-label="Back">${ICON.back}</button>` : "<span></span>"}<span></span></div>
+      <div class="ob-body">
+        <h2 class="display">${edit ? "Login and<br>security" : "Secure your<br>account"}</h2>
+        <p class="lead">${edit ? "Change your email, phone or password. Your current password is needed for any change."
+          : "Add an email and a password so you can log in on any phone. Your phone number is optional."}</p>
+        ${edit ? `<label class="fld-label" for="sc_cur">Current password</label><input class="field" id="sc_cur" type="password" autocomplete="current-password" placeholder="Current password" />` : ""}
+        <label class="fld-label" for="sc_email">Email</label><input class="field" id="sc_email" type="email" autocomplete="email" placeholder="name@gmail.com" value="${esc(user.email || "")}" />
+        <label class="fld-label" for="sc_phone">Phone (optional)</label><input class="field" id="sc_phone" type="tel" autocomplete="tel" placeholder="+91 98765 43210" value="${esc(user.phone || "")}" />
+        <label class="fld-label" for="sc_pass">${edit ? "New password (leave empty to keep it)" : "Password"}</label><input class="field" id="sc_pass" type="password" autocomplete="new-password" placeholder="8+ characters" data-enter="secureSave" />
+        <div class="err" id="sc_err"></div>
+      </div>
+      <div class="ob-foot"><button class="btn-blue" data-act="secureSave" data-mode="${mode}">${edit ? "Save changes" : "Save and continue"}</button></div>`;
+    s.classList.remove("hidden");
+  }
+  ACT.secureClose = () => { const s = $("secureRoot"); if (s) s.classList.add("hidden"); };
+  ACT.secureSave = async el => {
+    const mode = (el && el.dataset && el.dataset.mode) || (user.secured ? "edit" : "secure");
+    const email = $("sc_email").value.trim().toLowerCase(), phone = cleanPhone($("sc_phone").value), password = $("sc_pass").value;
+    const err = m => { $("sc_err").textContent = m; };
+    if (!EMAIL_OK(email)) return err("Enter a valid email, like name@gmail.com.");
+    if (!PHONE_OK(phone)) return err("Enter a valid phone number, like +91 98765 43210, or leave it empty.");
+    if ((mode === "secure" || password) && password.length < 8) return err("Password needs at least 8 characters.");
+    err("Saving…");
+    try {
+      const r = mode === "secure" ? await api("auth.secure", { email, phone, password })
+        : await api("auth.update", { current: $("sc_cur").value, email, phone, ...(password ? { password } : {}) });
+      user.email = r.email; user.phone = r.phone; user.secured = true;
+      ACT.secureClose();
+      toast(mode === "secure" ? "Account secured. You can log in on any phone now." : password ? "Saved. Other phones will need to log in again." : "Saved.");
+      if (!$("fullSettings").classList.contains("hidden")) renderSettings();
+    } catch (e) { err(e.message); }
+  };
+  const origRenderSettings = renderSettings;
+  renderSettings = function () {
+    origRenderSettings();
+    const label = [...document.querySelectorAll("#fullSettings .label")].find(l => /your ai/i.test(l.textContent));
+    if (!label) return;
+    label.insertAdjacentHTML("beforebegin", `<div class="label">Login and security</div>
+      <button class="set-row" data-act="openSecurity"><span><b>Email, phone and password</b><small>${esc(user.secured ? user.email + (user.phone ? " · " + user.phone : "") : "Not set yet: add them so you don't lose your account")}</small></span><span class="go">›</span></button>`);
+  };
+  ACT.openSecurity = () => securePanel(user.secured ? "edit" : "secure");
+  /* Log out: this phone forgets the account; log in again with email and password */
+  ACT.logout = async () => {
+    if (!user.secured) { toast("Add an email and password first, or you won't be able to log back in."); return securePanel("secure"); }
+    try { await api("auth.logout"); } catch (e) { /* log out on this phone anyway */ }
+    try { localStorage.removeItem(KEY_NAME); } catch (e) { /* fine */ }
+    location.replace(location.pathname);
+  };
 
   /* ---------- Saving: info list, thoughts, profile, settings ---------- */
   const save = fields => api("update", fields).catch(fail);
@@ -283,8 +357,6 @@
   wrapAct("acctSave", () => ({ account: user.account }));
   wrapAct("postJob", () => ({ account: user.account }));
   wrapAct("saveLB", () => live.hasProfile && user.lifeBrief ? { lifeBrief: user.lifeBrief } : null);
-  /* There is no login yet, so logging out would lose this phone's account */
-  ACT.logout = () => toast("Log out comes with the login page. For the beta your AI stays on this phone.");
 
   /* ---------- People: search, profiles, follow ---------- */
   const origSearch = renderSearchResults;
@@ -672,10 +744,13 @@
     try {
       const [b] = await Promise.all([api("me"), api("directory").then(r => (r.people || []).forEach(addPerson)).catch(() => {})]);
       liveGroups();
-      if (!b.me) { setupSection(); live.ready = true; return; }   // new phone: the intro's buttons lead to setup
+      liveAuthScreens();
+      if (!b.me) { live.ready = true; return; }   // logged out: the intro's buttons lead to sign-up or log-in
       applyBundle(b);
       live.ready = true;
       openApp();   // the intro stays on top until the person taps through it
+      liveAuthScreens();
+      if (!user.secured) securePanel("secure");
       runSI2(true);
       loadExtras();
     } catch (e) { errorScreen(e.message); }

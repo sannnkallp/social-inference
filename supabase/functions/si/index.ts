@@ -63,13 +63,71 @@ const pub = (p: Profile) => ({
   visibility: p.visibility, sample: p.is_sample, joined: p.created_at, account: p.account,
 });
 
+/* The phone's device key points to an account through "devices" (one account, many phones) */
 async function me(key: string): Promise<Profile | null> {
   if (!/^[a-f0-9]{64}$/.test(key)) throw new Fail("Missing device key.", 401);
   const h = await sha256(key);
-  const rows = await must(db.from("profiles").select("*").eq("device_hash", h).limit(1));
+  const dev = await must(db.from("devices").select("user_id").eq("device_hash", h).limit(1)) as any[];
+  if (!dev[0]) return null;
+  const rows = await must(db.from("profiles").select("*").eq("id", dev[0].user_id).limit(1));
   const p = (rows as Profile[])[0] || null;
-  if (p) await db.from("profiles").update({ last_seen: new Date().toISOString() }).eq("id", p.id);
+  if (p) {
+    const now = new Date().toISOString();
+    await Promise.all([db.from("profiles").update({ last_seen: now }).eq("id", p.id), db.from("devices").update({ last_seen: now }).eq("device_hash", h)]);
+  }
   return p;
+}
+
+/* ---------- Logins: email and password (phone optional). PBKDF2-SHA256, random salt, never stored as text ---------- */
+const PW_ITER = 120000;
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const b64 = (u8: Uint8Array) => btoa(String.fromCharCode(...u8));
+const unb64 = (t: string) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0)) as Uint8Array<ArrayBuffer>;
+async function pbkdf2(pw: string, salt: Uint8Array<ArrayBuffer>, iter: number) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: iter }, k, 256));
+}
+async function newPw(pw: string) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return { pw_hash: b64(await pbkdf2(pw, salt, PW_ITER)), pw_salt: b64(salt), pw_iter: PW_ITER };
+}
+async function checkPw(p: any, pw: string) {
+  if (!p || !p.pw_hash) { await pbkdf2(pw, new Uint8Array(16), PW_ITER); return false; }   // same time either way
+  const got = await pbkdf2(pw, unb64(p.pw_salt), p.pw_iter || PW_ITER), want = unb64(p.pw_hash);
+  if (got.length !== want.length) return false;
+  let x = 0; for (let i = 0; i < got.length; i++) x |= got[i] ^ want[i];
+  return x === 0;
+}
+function emailOf(v: unknown) {
+  const e = String(v ?? "").trim().toLowerCase();
+  if (e.length > 120 || !EMAIL_RE.test(e)) throw new Fail("Enter a valid email, like name@gmail.com.");
+  return e;
+}
+function phoneOf(v: unknown) {
+  const t = String(v ?? "").replace(/[\s()-]/g, "");
+  if (!t) return null;
+  if (!/^\+?[0-9]{8,15}$/.test(t)) throw new Fail("Enter a valid phone number, like +91 98765 43210.");
+  return t;
+}
+function pwOf(v: unknown) {
+  const t = String(v ?? "");
+  if (t.length < 8) throw new Fail("Password needs at least 8 characters.");
+  if (t.length > 200) throw new Fail("That password is too long.");
+  return t;
+}
+function dupMsg(error: any) {
+  const m = `${error?.message || ""} ${error?.details || ""}`;
+  if (/email/i.test(m)) return "That email already has an account. Log in instead.";
+  if (/phone/i.test(m)) return "That phone number is already on another account.";
+  return "That username is taken. Try another.";
+}
+async function tooManyTries(email: string, h: string) {
+  const since = new Date(Date.now() - 15 * 60e3).toISOString();
+  const [a, b] = await Promise.all([
+    db.from("login_attempts").select("id", { count: "exact", head: true }).eq("email", email).eq("ok", false).gte("created_at", since),
+    db.from("login_attempts").select("id", { count: "exact", head: true }).eq("device_hash", h).eq("ok", false).gte("created_at", since),
+  ]);
+  return (a.count || 0) >= 8 || (b.count || 0) >= 20;
 }
 async function profilesById(ids: string[]): Promise<Map<string, Profile>> {
   const uniq = [...new Set(ids.filter(Boolean))];
@@ -120,7 +178,8 @@ async function bundle(p: Profile) {
     return { u, messages: m };
   });
   return {
-    me: { ...pub(p), rules: p.rules, aiActive: p.ai_active, lifeBrief: p.life_brief || "" },
+    me: { ...pub(p), rules: p.rules, aiActive: p.ai_active, lifeBrief: p.life_brief || "",
+      email: (p as any).email || "", phone: (p as any).phone || "", secured: !!(p as any).pw_hash },
     info: info.map(infoOut),
     following: fing.map((f: any) => uname(f.followee)).filter(Boolean),
     followers: fers.map((f: any) => uname(f.follower)).filter(Boolean),
@@ -362,6 +421,27 @@ async function rate(p: Profile, table: string, col: string, max: number, minutes
 async function handle(action: string, d: any, key: string) {
   const p = await me(key);
   if (action === "me") return p ? bundle(p) : { me: null };
+  if (action === "available" && d.email) {
+    const e = String(d.email || "").trim().toLowerCase();
+    if (!EMAIL_RE.test(e)) return { ok: false };
+    const rows = await must(db.from("profiles").select("id").eq("email", e).limit(1)) as any[];
+    return { ok: !rows.length };
+  }
+  if (action === "auth.login") {
+    const h = await sha256(key);
+    const email = String(d.email || "").trim().toLowerCase();
+    if (await tooManyTries(email, h)) throw new Fail("Too many tries. Wait 15 minutes and try again.", 429);
+    const rows = EMAIL_RE.test(email) ? await must(db.from("profiles").select("*").eq("email", email).limit(1)) as any[] : [];
+    const ok = await checkPw(rows[0], String(d.password || ""));
+    await db.from("login_attempts").insert({ email, device_hash: h, ok });
+    if (!ok) throw new Fail("Email or password is wrong.", 401);
+    await must(db.from("devices").upsert({ device_hash: h, user_id: rows[0].id, last_seen: new Date().toISOString() }, { onConflict: "device_hash" }));
+    return bundle(rows[0] as Profile);
+  }
+  if (action === "auth.logout") {
+    await db.from("devices").delete().eq("device_hash", await sha256(key));
+    return { ok: true };
+  }
   if (action === "available") {
     const u = String(d.username || "").toLowerCase();
     if (!USERNAME_RE.test(u)) return { ok: false };
@@ -373,20 +453,40 @@ async function handle(action: string, d: any, key: string) {
     const username = String(d.username || "").trim().toLowerCase().replace(/^@/, "");
     if (!USERNAME_RE.test(username)) throw new Fail("Username: 3 to 20 letters, numbers, dots or underscores.");
     const full = str(d.name, 60, 1);
-    const row = { device_hash: await sha256(key), username, full_name: full,
+    const email = emailOf(d.email), phone = phoneOf(d.phone), password = pwOf(d.password);
+    const row = { username, full_name: full, email, phone, ...(await newPw(password)),
       color: COLORS[parseInt((await sha256(username)).slice(0, 6), 16) % COLORS.length],
       city: str(d.city || "Mumbai", 40), interests: strList(d.interests), open_to: strList(d.open),
       rules: typeof d.rules === "object" && d.rules ? d.rules : {} };
     const { data, error } = await db.from("profiles").insert(row).select("*").single();
     if (error) {
-      if (String(error.code) === "23505") throw new Fail("That username is taken. Try another.");
+      if (String(error.code) === "23505") throw new Fail(dupMsg(error));
       console.error(error); throw new Fail("Couldn't create your profile. Try again.", 500);
     }
+    await must(db.from("devices").upsert({ device_hash: await sha256(key), user_id: (data as any).id }, { onConflict: "device_hash" }));
     return bundle(data as Profile);
   }
-  if (!p) throw new Fail("Set up your profile first.", 401);
+  if (!p) throw new Fail("Log in first.", 401);
 
   switch (action) {
+    case "auth.secure": {   // accounts made before logins existed: add an email and password once
+      if ((p as any).pw_hash) throw new Fail("This account already has a password. Change it in Settings.");
+      const f = { email: emailOf(d.email), phone: phoneOf(d.phone), ...(await newPw(pwOf(d.password))) };
+      const { error } = await db.from("profiles").update(f).eq("id", p.id);
+      if (error) { if (String(error.code) === "23505") throw new Fail(dupMsg(error)); console.error(error); throw new Fail("Couldn't save. Try again.", 500); }
+      return { ok: true, email: f.email, phone: f.phone || "" };
+    }
+    case "auth.update": {   // change email, phone or password: needs the current password
+      if (!(await checkPw(p, String(d.current || "")))) throw new Fail("Your current password is wrong.", 401);
+      const f: Record<string, unknown> = {};
+      if ("email" in d) f.email = emailOf(d.email);
+      if ("phone" in d) f.phone = phoneOf(d.phone);
+      if (d.password) Object.assign(f, await newPw(pwOf(d.password)));
+      const { error } = await db.from("profiles").update(f).eq("id", p.id);
+      if (error) { if (String(error.code) === "23505") throw new Fail(dupMsg(error)); console.error(error); throw new Fail("Couldn't save. Try again.", 500); }
+      if (d.password) await db.from("devices").delete().eq("user_id", p.id).neq("device_hash", await sha256(key));   // other phones log in again
+      return { ok: true, email: f.email ?? (p as any).email, phone: "phone" in f ? f.phone || "" : (p as any).phone || "" };
+    }
     case "update": {
       const f: Record<string, unknown> = {};
       if ("name" in d) f.full_name = str(d.name, 60, 1);
